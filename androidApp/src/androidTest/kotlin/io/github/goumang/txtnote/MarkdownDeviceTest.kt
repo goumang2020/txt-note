@@ -7,6 +7,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Environment
 import android.provider.MediaStore
+import android.view.KeyEvent
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
@@ -60,9 +61,29 @@ class MarkdownDeviceTest {
     }
 
     private fun screenshot(name: String) {
-        val directory = requireNotNull(context.getExternalFilesDir("test-screenshots"))
-        directory.mkdirs()
-        assertTrue(device.takeScreenshot(File(directory, "$name.png")))
+        // Gradle uninstalls the test target after connected tests, deleting app-scoped
+        // external files. Keep synthetic screenshots in Downloads until CI collects them.
+        val temporary = File(context.cacheDir, "$name.png")
+        assertTrue("UiAutomator screenshot failed", device.takeScreenshot(temporary))
+        val uri = requireNotNull(context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, "$name.png")
+            put(MediaStore.MediaColumns.MIME_TYPE, "image/png")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/txtnote-ci-evidence")
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }))
+        try {
+            requireNotNull(context.contentResolver.openOutputStream(uri)).use { out ->
+                temporary.inputStream().use { it.copyTo(out) }
+            }
+            context.contentResolver.update(uri, ContentValues().apply {
+                put(MediaStore.MediaColumns.IS_PENDING, 0)
+            }, null, null)
+        } catch (failure: Throwable) {
+            context.contentResolver.delete(uri, null, null)
+            throw failure
+        } finally {
+            temporary.delete()
+        }
     }
 
     @Test fun markdownReadLinkSystemBackAndAutosaveAcrossRecreate() {
@@ -77,7 +98,9 @@ class MarkdownDeviceTest {
         screenshot("android-markdown-reading")
 
         // The actual Android back gesture/button returns to the previous Markdown document.
-        assertTrue(device.pressBack())
+        // pressBack() waits for a window-state accessibility event, which an in-place
+        // Compose navigation need not emit. Inject the real system key and assert outcome.
+        instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
         awaitTag("markdown-heading:reference")
         rule.onNodeWithText("Write", ignoreCase = true).performClick()
         awaitTag("note-content")

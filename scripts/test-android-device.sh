@@ -7,7 +7,7 @@ set +e
 gradle_status=${PIPESTATUS[0]}
 set -e
 adb logcat -d -t 1000 > android-evidence/logcat.txt || true
-adb pull /sdcard/Android/data/io.github.goumang.txtnote.ci/files/test-screenshots android-evidence/screenshots || true
+adb pull /sdcard/Download/txtnote-ci-evidence android-evidence/screenshots || true
 if (( gradle_status != 0 )); then exit "$gradle_status"; fi
 test -s android-evidence/screenshots/android-markdown-reading.png
 test -s android-evidence/screenshots/android-markdown-editor.png
