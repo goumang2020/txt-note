@@ -49,6 +49,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.withContext
 
+// Compose Desktop exposes the changed button; other targets expose only pressed buttons.
+internal expect fun PointerEvent.isPrimaryLinkPress(): Boolean
+
 internal enum class MarkdownMode { SOURCE, READ, SPLIT }
 internal data class MarkdownPosition(val mode: MarkdownMode = MarkdownMode.SOURCE, val sourceScroll: Int = 0, val readScroll: Int = 0)
 internal data class MarkdownJump(val serial: Int, val anchor: String? = null, val position: MarkdownPosition = MarkdownPosition(MarkdownMode.READ))
@@ -169,7 +172,7 @@ internal fun MarkdownWorkspace(
                                                     val event = awaitPointerEvent(PointerEventPass.Initial)
                                                     val modifierPressed = event.keyboardModifiers.isCtrlPressed || event.keyboardModifiers.isMetaPressed || heldModifiers.isNotEmpty()
                                                     if (modifierPressed && event.type == PointerEventType.Press &&
-                                                        (event.buttons.isPrimaryPressed || event.button == PointerButton.Primary)) {
+                                                        event.isPrimaryLinkPress()) {
                                                         val change = event.changes.firstOrNull { it.pressed && !it.previousPressed } ?: continue
                                                         val textLayout = currentLayout ?: continue
                                                         val offset = textLayout.getOffsetForPosition(change.position)
