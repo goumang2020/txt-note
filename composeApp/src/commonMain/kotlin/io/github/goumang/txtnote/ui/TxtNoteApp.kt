@@ -3,6 +3,10 @@ package io.github.goumang.txtnote.ui
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.horizontalScroll
@@ -29,6 +33,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
@@ -47,7 +52,8 @@ import kotlin.io.encoding.Base64
 private val Ink: Color @Composable get() = LocalThemePalette.current.ink
 private val Mint: Color @Composable get() = LocalThemePalette.current.accent
 
-private fun Note.toDraft() = Draft(id, name, content, category, attachment)
+private fun Note.toDraft() = Draft(id, name, content, category, attachment, markdown = name.isMarkdownName())
+private data class NoteVisit(val id: String, val position: MarkdownPosition)
 
 @Composable
 fun TxtNoteApp(repository: NoteRepository, platform: PlatformServices,
@@ -69,6 +75,11 @@ fun TxtNoteApp(repository: NoteRepository, platform: PlatformServices,
     var helpOpen by remember { mutableStateOf(false) }
     var deleteIds by remember { mutableStateOf(emptySet<String>()) }
     var pendingNavigation by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var history by remember { mutableStateOf(emptyList<NoteVisit>()) }
+    var markdownPosition by remember { mutableStateOf(MarkdownPosition()) }
+    var markdownJump by remember { mutableStateOf<MarkdownJump?>(null) }
+    var jumpSerial by remember { mutableIntStateOf(0) }
+    val uriHandler = LocalUriHandler.current
     val s = remember(book.preferences.language) { Strings(book.preferences.language) }
     var savedEditor by remember { mutableStateOf<Draft?>(null) }
     val original = book.notes.find { it.id == draft?.noteId }
@@ -100,8 +111,59 @@ fun TxtNoteApp(repository: NoteRepository, platform: PlatformServices,
             block()
         } else if (dirty) pendingNavigation = block else block()
     }
-    fun edit(note: Note) = navigate { draft = note.toDraft() }
-    fun create() = navigate { draft = Draft(noteId = if (autoSave) platform.newId() else null, category = category ?: Category.DAILY) }
+    fun edit(note: Note) = navigate {
+        history = emptyList(); markdownJump = null; markdownPosition = MarkdownPosition()
+        draft = note.toDraft()
+    }
+    fun create(markdown: Boolean = false) = navigate {
+        history = emptyList(); markdownJump = null; markdownPosition = MarkdownPosition()
+        draft = Draft(noteId = if (autoSave) platform.newId() else null, category = category ?: Category.DAILY, markdown = markdown)
+    }
+    fun followLink(link: String) {
+        if (link.startsWith("https://", true) || link.startsWith("http://", true)) {
+            runCatching { uriHandler.openUri(link) }.onFailure { message(s.text("无法打开网页", "Cannot open website", "ページを開けません")) }
+            return
+        }
+        if (link.startsWith("#")) {
+            val current = draft ?: return
+            val target = resolveNoteTarget(link, listOf(Note(current.noteId ?: "current-draft", current.name, current.content, createdAt = 0, updatedAt = 0)), current.noteId ?: "current-draft")
+            val anchor = target?.anchor
+            if (anchor != null && MarkdownDocument.parse(current.content).headings.any { it.anchor == anchor }) {
+                current.noteId?.let { if (book.notes.any { note -> note.id == it }) history = (history + NoteVisit(it, markdownPosition)).takeLast(100) }
+                markdownJump = MarkdownJump(++jumpSerial, anchor)
+            } else message(s.text("找不到这个标题", "Heading not found", "見出しが見つかりません"))
+            return
+        }
+        val target = resolveNoteTarget(link, book.notes, draft?.noteId)
+        if (target == null) { message(s.text("找不到引用的笔记", "Linked note not found", "リンク先が見つかりません")); return }
+        if (target.anchor != null && !MarkdownDocument.parse(target.note.content).headings.any { it.anchor == target.anchor }) {
+            message(s.text("找不到这个标题", "Heading not found", "見出しが見つかりません")); return
+        }
+        fun openTarget() {
+            val current = draft?.noteId
+            if (current != null && repository.state.value.notes.any { it.id == current })
+                history = (history + NoteVisit(current, markdownPosition)).takeLast(100)
+            if (current != target.note.id) draft = target.note.toDraft()
+            markdownJump = MarkdownJump(++jumpSerial, target.anchor)
+        }
+        if (draft?.noteId == target.note.id) openTarget() else navigate { openTarget() }
+    }
+    fun goBack() {
+        val visit = history.lastOrNull()
+        if (visit == null) { navigate { draft = null; markdownJump = null }; return }
+        val previous = repository.state.value.notes.find { it.id == visit.id }
+        if (previous == null) {
+            history = history.dropLast(1)
+            message(s.text("历史中的笔记已删除", "A note in history was removed", "履歴のノートが削除されました"))
+            return
+        }
+        val restore = {
+            history = history.dropLast(1)
+            if (draft?.noteId != previous.id) draft = previous.toDraft()
+            markdownJump = MarkdownJump(++jumpSerial, position = visit.position)
+        }
+        if (draft?.noteId == previous.id) restore() else navigate(restore)
+    }
 
     fun recoverDraft(recovered: Draft?): Draft? = recovered?.let {
         if (autoSave && it.noteId == null) it.copy(noteId = platform.newId()) else it
@@ -137,7 +199,7 @@ fun TxtNoteApp(repository: NoteRepository, platform: PlatformServices,
             navigate(onCloseReady)
         } else if (closeRequested && loadError != null) onCloseReady()
     }
-    val currentBack by rememberUpdatedState<() -> Unit> { navigate { draft = null } }
+    val currentBack by rememberUpdatedState<() -> Unit> { goBack() }
     val stableBack = remember { { currentBack() } }
     val backAction: (() -> Unit)? = if (draft != null) stableBack else null
     val currentSave by rememberUpdatedState<() -> Unit> {
@@ -170,7 +232,7 @@ fun TxtNoteApp(repository: NoteRepository, platform: PlatformServices,
                     val wide = maxWidth >= 900.dp
                     Row(Modifier.fillMaxSize()) {
                         if (wide) Sidebar(s, category, book.notes, platform.platformName, busy,
-                            onCategory = { category = it; selection = emptySet() }, onNew = ::create,
+                            onCategory = { category = it; selection = emptySet() }, onNew = { create() },
                             onSettings = { settingsOpen = true }, onHelp = { helpOpen = true })
                         Column(Modifier.weight(1f).fillMaxHeight()) {
                             AppHeader(s, busy, onImport = { action {
@@ -181,17 +243,17 @@ fun TxtNoteApp(repository: NoteRepository, platform: PlatformServices,
                                 }
                             } }, onBackup = { action {
                                 if (platform.exportFile("txtNote-backup.json", repository.backup(if (dirty) draft else null), "application/json")) message(s.saved)
-                            } }, onSettings = { settingsOpen = true }, showSettings = !wide)
+                            } }, onSettings = { settingsOpen = true }, showSettings = !wide, onMarkdown = { create(true) })
                             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                             Row(Modifier.weight(1f)) {
                                 if (wide || draft == null) NoteList(s, visible, book.notes.size, category, query,
                                     book.preferences, selection, draft?.noteId, busy,
-                                    modifier = if (wide) Modifier.width(320.dp).fillMaxHeight() else Modifier.fillMaxSize(),
+                                    modifier = if (wide) Modifier.width(218.dp).fillMaxHeight() else Modifier.fillMaxSize(),
                                     onSearch = { query = it }, onCategory = { category = it; selection = emptySet() },
                                     onPreferences = { action { repository.preferences(it) } },
-                                    onSelect = { id -> selection = if (id in selection) selection - id else selection + id },
+                                    onSelect = { id -> selection = if (id in selection) selection - id else selection + id }, onClearSelection = { selection = emptySet() },
                                     onSelectAll = { selection = if (visible.all { it.id in selection }) selection - visible.map { it.id }.toSet() else selection + visible.map { it.id } },
-                                    onOpen = ::edit, onNew = ::create, onDelete = { deleteIds = selection },
+                                    onOpen = ::edit, onNew = { create() }, onDelete = { deleteIds = selection },
                                     onMerge = { action {
                                         val notes = book.notes.filter { it.id in selection }
                                         if (platform.exportFile("txtNote_Merge.txt", TextExchange.merge(notes).encodeToByteArray(), "text/plain")) message(s.saved)
@@ -199,13 +261,15 @@ fun TxtNoteApp(repository: NoteRepository, platform: PlatformServices,
                                 if (wide) VerticalDivider()
                                 if (wide || draft != null) Box(Modifier.weight(1f).fillMaxHeight()) {
                                     val current = draft
-                                    if (current == null) EmptyEditor(s, ::create) else Editor(s, current, original, book.preferences, platform, busy, dirty,
+                                    if (current == null) EmptyEditor(s, { create() }, { create(true) }) else Editor(s, current, original, book.preferences, platform, busy, dirty,
+                                        notes = book.notes, jump = markdownJump, hasHistory = history.isNotEmpty(),
+                                        onLink = ::followLink, onPosition = { markdownPosition = it },
                                         retained = persistedDraft == draft, compact = !wide, autoSave = autoSave,
                                         onChange = { draft = it }, onSave = { action {
                                             val id = repository.save(current)
                                             draft = repository.state.value.notes.first { it.id == id }.toDraft()
                                             message(s.saved)
-                                        } }, onBack = { navigate { draft = null } },
+                                        } }, onBack = ::goBack,
                                         onDelete = { original?.let { deleteIds = setOf(it.id) } },
                                         onPin = { original?.let { note -> action { repository.pin(note.id) } } },
                                         onCopy = { action { platform.copyText(current.content); message(s.text("已复制到剪贴板", "Copied to clipboard", "コピーしました")) } },
@@ -216,7 +280,7 @@ fun TxtNoteApp(repository: NoteRepository, platform: PlatformServices,
                                                 draft = current.copy(attachment = Attachment(it.name, Base64.encode(it.bytes)))
                                             }
                                         } }, onExport = { action {
-                                            if (platform.exportFile(current.fileName(), current.content.encodeToByteArray(), "text/plain")) message(s.saved)
+                                            if (platform.exportFile(current.fileName(), current.content.encodeToByteArray(), if (current.isMarkdown) "text/markdown" else "text/plain")) message(s.saved)
                                         } }, onShare = { action { platform.shareText(current.fileName(), current.content) } })
                                 }
                             }
@@ -280,47 +344,54 @@ fun TxtNoteApp(repository: NoteRepository, platform: PlatformServices,
 
 @Composable private fun Sidebar(s: Strings, selected: Category?, notes: List<Note>, platform: String, busy: Boolean,
     onCategory: (Category?) -> Unit, onNew: () -> Unit, onSettings: () -> Unit, onHelp: () -> Unit) {
-    Column(Modifier.width(220.dp).fillMaxHeight().background(Ink).padding(22.dp)) {
+    Column(Modifier.width(144.dp).fillMaxHeight().testTag("workspace-sidebar").background(Ink).padding(10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Default.Description, null, tint = Mint, modifier = Modifier.size(26.dp))
-            Spacer(Modifier.width(10.dp)); Text("txtNote", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+            Box(Modifier.size(28.dp).clip(RoundedCornerShape(7.dp)).background(Mint), contentAlignment = Alignment.Center) {
+                Text("t.", color = Ink, fontFamily = FontFamily.Serif, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            }
+            Spacer(Modifier.width(7.dp)); Text("txtNote", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
         }
-        Spacer(Modifier.height(8.dp)); Text(s.text("让想法留下来。", "Make room for ideas.", "思いつきを、残そう。"), color = Mint.copy(alpha = .75f), fontSize = 12.sp)
-        Spacer(Modifier.height(32.dp))
-        Button(enabled = !busy, onClick = onNew, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = Ink), shape = RoundedCornerShape(12.dp)) {
-            Icon(Icons.Default.Add, null, Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)); Text(s.newNote)
+        Spacer(Modifier.height(16.dp))
+        Button(enabled = !busy, onClick = onNew, modifier = Modifier.fillMaxWidth().height(32.dp), colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = Ink), shape = RoundedCornerShape(6.dp), contentPadding = PaddingValues(horizontal = 6.dp)) {
+            Icon(Icons.Default.Add, null, Modifier.size(14.dp)); Spacer(Modifier.width(4.dp)); Text(s.newNote, fontSize = 12.sp)
         }
-        Spacer(Modifier.height(30.dp)); Text(s.text("笔记本", "NOTEBOOK", "ノートブック"), color = Mint.copy(alpha = .65f), fontSize = 11.sp, letterSpacing = 2.sp)
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(18.dp)); Text(s.text("笔记本", "NOTEBOOK", "ノートブック"), color = Mint.copy(alpha = .75f), fontSize = 10.sp, letterSpacing = 1.sp)
+        Spacer(Modifier.height(5.dp))
         val categories = listOf<Category?>(null) + Category.entries
         categories.forEach { category ->
             val chosen = selected == category
-            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(if (chosen) Color.White.copy(alpha = .12f) else Color.Transparent)
-                .clickable { onCategory(category) }.padding(horizontal = 10.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(if (category == null) Icons.Default.FolderOpen else Icons.Default.Folder, null, Modifier.size(18.dp), tint = if (chosen) Mint else Color.White.copy(alpha = .6f))
-                Spacer(Modifier.width(12.dp)); Text(category?.let(s::category) ?: s.all, Modifier.weight(1f), color = Color.White, fontSize = 14.sp)
-                Text(notes.count { category == null || it.category == category }.toString(), color = Mint.copy(alpha = .75f), fontSize = 12.sp)
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(5.dp)).background(if (chosen) Color.White.copy(alpha = .12f) else Color.Transparent)
+                .clickable { onCategory(category) }.heightIn(min = 30.dp).padding(horizontal = 7.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(if (category == null) Icons.Default.FolderOpen else Icons.Default.Folder, null, Modifier.size(14.dp), tint = if (chosen) Mint else Color.White.copy(alpha = .6f))
+                Spacer(Modifier.width(7.dp)); Text(category?.let(s::category) ?: s.all, Modifier.weight(1f), color = Color.White, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(notes.count { category == null || it.category == category }.toString(), color = Mint.copy(alpha = .85f), fontSize = 10.sp)
             }
         }
         Spacer(Modifier.weight(1f))
         Text(s.text("本机存储 · 离线可用", "LOCAL · OFFLINE READY", "端末に保存 · オフライン対応"), color = Mint.copy(alpha = .7f), fontSize = 10.sp)
         Text(platform, color = Color.White.copy(alpha = .45f), fontSize = 11.sp)
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(6.dp))
         Row {
-            TextButton(onClick = onSettings) { Text(s.settings, color = Mint) }
-            TextButton(onClick = onHelp) { Text(s.text("帮助", "Help", "ヘルプ"), color = Mint) }
+            TextButton(onClick = onSettings, modifier = Modifier.weight(1f).height(32.dp), contentPadding = PaddingValues(0.dp)) { Text(s.settings, color = Mint, fontSize = 12.sp) }
+            TextButton(onClick = onHelp, modifier = Modifier.weight(1f).height(32.dp), contentPadding = PaddingValues(0.dp)) { Text(s.text("帮助", "Help", "ヘルプ"), color = Mint, fontSize = 12.sp) }
         }
     }
 }
 
-@Composable private fun AppHeader(s: Strings, busy: Boolean, onImport: () -> Unit, onBackup: () -> Unit, onSettings: () -> Unit, showSettings: Boolean) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 68.dp).padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+@Composable private fun AppHeader(s: Strings, busy: Boolean, onImport: () -> Unit, onBackup: () -> Unit, onSettings: () -> Unit, showSettings: Boolean, onMarkdown: () -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = if (showSettings) 56.dp else 44.dp).padding(horizontal = if (showSettings) 12.dp else 14.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text(if (showSettings) "txtNote" else s.text("你的文字，你的空间", "Your words, your space", "あなたの言葉、あなたの場所"), fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
-            if (!showSettings) Text("PLAIN TEXT. CLEAR MIND.", fontSize = 10.sp, letterSpacing = 1.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(if (showSettings) "txtNote" else s.text("笔记工作台", "Workspace", "ワークスペース"), fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
         }
-        TextButton(enabled = !busy, onClick = onImport) { Icon(Icons.Default.FileUpload, null, Modifier.size(18.dp)); Spacer(Modifier.width(5.dp)); Text(s.import) }
-        TextButton(enabled = !busy, onClick = onBackup) { Icon(Icons.Default.CloudDownload, null, Modifier.size(18.dp)); Spacer(Modifier.width(5.dp)); Text(s.backup) }
+        if (showSettings) IconButton(enabled = !busy, onClick = onMarkdown) { Icon(Icons.Default.PostAdd, s.text("新建 Markdown", "New Markdown", "Markdown を作成")) }
+        else TextButton(enabled = !busy, onClick = onMarkdown, modifier = Modifier.height(32.dp), contentPadding = PaddingValues(horizontal = 8.dp)) { Icon(Icons.Default.PostAdd, null, Modifier.size(15.dp)); Spacer(Modifier.width(4.dp)); Text("Markdown", fontSize = 12.sp) }
+        if (showSettings) {
+            IconButton(enabled = !busy, onClick = onImport) { Icon(Icons.Default.FileUpload, s.import) }
+            IconButton(enabled = !busy, onClick = onBackup) { Icon(Icons.Default.CloudDownload, s.backup) }
+        } else {
+            TextButton(enabled = !busy, onClick = onImport, modifier = Modifier.height(32.dp), contentPadding = PaddingValues(horizontal = 8.dp)) { Icon(Icons.Default.FileUpload, null, Modifier.size(15.dp)); Spacer(Modifier.width(4.dp)); Text(s.import, fontSize = 12.sp) }
+            TextButton(enabled = !busy, onClick = onBackup, modifier = Modifier.height(32.dp), contentPadding = PaddingValues(horizontal = 8.dp)) { Icon(Icons.Default.CloudDownload, null, Modifier.size(15.dp)); Spacer(Modifier.width(4.dp)); Text(s.backup, fontSize = 12.sp) }
+        }
         if (showSettings) IconButton(onClick = onSettings, enabled = !busy) { Icon(Icons.Default.Settings, s.settings) }
     }
     HorizontalDivider()
@@ -329,24 +400,50 @@ fun TxtNoteApp(repository: NoteRepository, platform: PlatformServices,
 @Composable private fun NoteList(s: Strings, notes: List<Note>, total: Int, category: Category?, query: String,
     prefs: Preferences, selection: Set<String>, activeId: String?, busy: Boolean, modifier: Modifier,
     onSearch: (String) -> Unit, onCategory: (Category?) -> Unit, onPreferences: (Preferences) -> Unit,
-    onSelect: (String) -> Unit, onSelectAll: () -> Unit, onOpen: (Note) -> Unit, onNew: () -> Unit,
+    onSelect: (String) -> Unit, onClearSelection: () -> Unit, onSelectAll: () -> Unit, onOpen: (Note) -> Unit, onNew: () -> Unit,
     onDelete: () -> Unit, onMerge: () -> Unit, compact: Boolean) {
     var sortMenu by remember { mutableStateOf(false) }
-    Column(modifier.background(MaterialTheme.colorScheme.surface)) {
-        Column(Modifier.padding(20.dp)) {
+    var selecting by remember { mutableStateOf(false) }
+    Column(modifier.testTag("workspace-note-list").background(MaterialTheme.colorScheme.surface)) {
+        Column(Modifier.padding(if (compact) 14.dp else 8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(category?.let(s::category) ?: s.all, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                IconButton(onClick = onNew, enabled = !busy) { Icon(Icons.Default.Add, s.newNote) }
+                Text(category?.let(s::category) ?: s.all, fontSize = if (compact) 18.sp else 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                IconButton(onClick = {
+                    selecting = !selecting
+                    if (!selecting) onClearSelection()
+                }, enabled = !busy, modifier = if (compact) Modifier else Modifier.size(30.dp)) {
+                    Icon(if (selecting) Icons.Default.Close else Icons.Default.Checklist,
+                        s.text("多选", "Select notes", "複数選択"), tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(if (compact) 20.dp else 16.dp))
+                }
+                IconButton(onClick = onNew, enabled = !busy, modifier = if (compact) Modifier else Modifier.size(30.dp)) { Icon(Icons.Default.Add, s.newNote, Modifier.size(if (compact) 24.dp else 17.dp)) }
             }
-            Text(s.text("${notes.size} 篇笔记", "${notes.size} notes", "${notes.size} 件のノート"), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
-            Spacer(Modifier.height(14.dp))
-            OutlinedTextField(query, onSearch, modifier = Modifier.fillMaxWidth().testTag("search"), singleLine = true, placeholder = { Text(s.search, fontSize = 13.sp) },
+            Text(s.text("${notes.size} 篇笔记", "${notes.size} notes", "${notes.size} 件のノート"), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = if (compact) 12.sp else 10.sp)
+            Spacer(Modifier.height(if (compact) 14.dp else 6.dp))
+            if (compact) OutlinedTextField(query, onSearch, modifier = Modifier.fillMaxWidth().testTag("search"), singleLine = true, placeholder = { Text(s.search, fontSize = 13.sp) },
                 leadingIcon = { Icon(Icons.Default.Search, null, Modifier.size(20.dp)) }, trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { onSearch("") }) { Icon(Icons.Default.Close, s.text("清空搜索", "Clear search", "検索をクリア")) } }, shape = RoundedCornerShape(12.dp))
+            else BasicTextField(query, onSearch, singleLine = true,
+                modifier = Modifier.fillMaxWidth().height(31.dp).testTag("search")
+                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(5.dp)),
+                textStyle = TextStyle(fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface),
+                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                decorationBox = { inner ->
+                    Row(Modifier.fillMaxSize().padding(horizontal = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Search, null, Modifier.size(15.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Spacer(Modifier.width(5.dp))
+                        Box(Modifier.weight(1f)) {
+                            if (query.isEmpty()) Text(s.search, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            inner()
+                        }
+                        if (query.isNotEmpty()) IconButton(onClick = { onSearch("") }, modifier = Modifier.size(24.dp)) {
+                            Icon(Icons.Default.Close, s.text("清空搜索", "Clear search", "検索をクリア"), Modifier.size(14.dp))
+                        }
+                    }
+                })
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(prefs.searchContent, { onPreferences(prefs.copy(searchContent = it)) }, enabled = !busy, modifier = Modifier.size(30.dp))
                 Text(s.fullText, fontSize = 12.sp, modifier = Modifier.weight(1f))
                 Box {
-                    IconButton(onClick = { sortMenu = true }) { Icon(Icons.AutoMirrored.Filled.Sort, s.text("排序", "Sort", "並び替え"), Modifier.size(20.dp)) }
+                    IconButton(onClick = { sortMenu = true }, modifier = if (compact) Modifier else Modifier.size(30.dp)) { Icon(Icons.AutoMirrored.Filled.Sort, s.text("排序", "Sort", "並び替え"), Modifier.size(if (compact) 20.dp else 16.dp)) }
                     DropdownMenu(sortMenu, { sortMenu = false }) {
                         SortOrder.entries.forEach { sort -> DropdownMenuItem(text = { Text(when (sort) {
                             SortOrder.UPDATED -> s.text("修改时间", "Last edited", "更新日時")
@@ -362,33 +459,39 @@ fun TxtNoteApp(repository: NoteRepository, platform: PlatformServices,
             }
         }
         HorizontalDivider()
-        if (selection.isNotEmpty()) Column(Modifier.padding(horizontal = 8.dp)) {
+        if (selecting) Column(Modifier.padding(horizontal = 8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(notes.isNotEmpty() && notes.all { it.id in selection }, { onSelectAll() }, enabled = !busy)
                 Text(s.text("已选 ${selection.size} 篇", "${selection.size} selected", "${selection.size} 件選択"), fontSize = 12.sp)
-                Spacer(Modifier.weight(1f)); IconButton(enabled = !busy, onClick = onDelete) { Icon(Icons.Default.DeleteOutline, s.delete) }
+                Spacer(Modifier.weight(1f)); IconButton(enabled = !busy && selection.isNotEmpty(), onClick = onDelete) { Icon(Icons.Default.DeleteOutline, s.delete) }
             }
-            TextButton(enabled = !busy, onClick = onMerge) { Icon(Icons.AutoMirrored.Filled.MergeType, null, Modifier.size(18.dp)); Text(s.merge) }
+            TextButton(enabled = !busy && selection.isNotEmpty(), onClick = onMerge) { Icon(Icons.AutoMirrored.Filled.MergeType, null, Modifier.size(18.dp)); Text(s.merge) }
             HorizontalDivider()
         }
         if (notes.isEmpty()) Column(Modifier.weight(1f).fillMaxWidth().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
             Icon(Icons.AutoMirrored.Filled.Article, null, Modifier.size(42.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(16.dp)); Text(s.text(if (total == 0) "还没有笔记" else "没有找到笔记", if (total == 0) "No notes yet" else "No matching notes", "ノートがありません"))
             Spacer(Modifier.height(10.dp)); TextButton(enabled = !busy, onClick = onNew) { Text(s.newNote) }
-        } else LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        } else LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(if (compact) 8.dp else 4.dp), verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 1.dp)) {
             items(notes, key = { it.id }) { note ->
                 val selected = note.id == activeId
-                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = .5f) else Color.Transparent)
-                    .clickable(enabled = !busy) { onOpen(note) }.padding(end = 12.dp, top = 14.dp, bottom = 14.dp), verticalAlignment = Alignment.Top) {
-                    Checkbox(note.id in selection, { onSelect(note.id) }, enabled = !busy, modifier = Modifier.size(36.dp))
+                Row(Modifier.fillMaxWidth().testTag("note:${note.id}").clip(RoundedCornerShape(8.dp)).background(if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+                    .clickable(enabled = !busy) { onOpen(note) }.padding(end = if (compact) 10.dp else 6.dp, top = if (compact) 12.dp else 5.dp, bottom = if (compact) 12.dp else 5.dp), verticalAlignment = Alignment.Top) {
+                    Box(Modifier.width(2.dp).height(if (compact) 36.dp else 30.dp).background(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent, RoundedCornerShape(2.dp)))
+                    if (selecting) Checkbox(note.id in selection, { onSelect(note.id) }, enabled = !busy, modifier = Modifier.size(36.dp))
+                    else Spacer(Modifier.width(if (compact) 10.dp else 6.dp))
                     Column(Modifier.weight(1f)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(note.name.removeSuffix(".txt"), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(note.name.noteStem(), fontSize = if (compact) 15.sp else 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (note.name.isMarkdownName()) Text("MD", color = MaterialTheme.colorScheme.primary, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
                             if (note.pinned) Icon(Icons.Default.PushPin, s.pin, Modifier.size(13.dp))
                             if (note.attachment != null) Icon(Icons.Default.Image, s.attach, Modifier.size(13.dp))
                         }
-                        Spacer(Modifier.height(6.dp)); Text(note.content.ifBlank { s.text("空白笔记", "Empty note", "空のノート") }, maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = 12.sp, lineHeight = 19.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Spacer(Modifier.height(10.dp)); Text(s.category(note.category), fontSize = 10.sp, color = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.height(if (compact) 6.dp else 2.dp)); Row(verticalAlignment = Alignment.CenterVertically) { Text(note.content.lineSequence().filter { it.isNotBlank() }.take(2)
+                            .joinToString(" ") { if (note.name.isMarkdownName()) it.trim().replaceFirst(Regex("^#{1,6} +"), "") else it.trim() }.ifBlank { s.text("空白笔记", "Empty note", "空のノート") }, maxLines = if (compact) 2 else 1, overflow = TextOverflow.Ellipsis, fontSize = if (compact) 12.sp else 11.sp, lineHeight = if (compact) 19.sp else 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                            if (!compact && category == null) { Spacer(Modifier.width(4.dp)); Text(s.category(note.category), fontSize = 10.sp, color = MaterialTheme.colorScheme.primary) }
+                        }
+                        if (compact) { Spacer(Modifier.height(10.dp)); Text(s.category(note.category), fontSize = 10.sp, color = MaterialTheme.colorScheme.primary) }
                     }
                 }
             }
@@ -396,34 +499,37 @@ fun TxtNoteApp(repository: NoteRepository, platform: PlatformServices,
     }
 }
 
-@Composable private fun EmptyEditor(s: Strings, onNew: () -> Unit) {
+@Composable private fun EmptyEditor(s: Strings, onNew: () -> Unit, onMarkdown: () -> Unit) {
     Column(Modifier.fillMaxSize().padding(48.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.size(84.dp).clip(RoundedCornerShape(24.dp)).background(Mint.copy(alpha = .3f)), contentAlignment = Alignment.Center) { Icon(Icons.Default.EditNote, null, Modifier.size(40.dp), tint = MaterialTheme.colorScheme.primary) }
         Spacer(Modifier.height(26.dp)); Text(s.emptyTitle, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(12.dp)); Text(s.emptyBody, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp, lineHeight = 24.sp)
-        Spacer(Modifier.height(24.dp)); Button(onClick = onNew) { Icon(Icons.Default.Add, null); Spacer(Modifier.width(8.dp)); Text(s.newNote) }
+        Spacer(Modifier.height(24.dp)); Button(onClick = onMarkdown) { Icon(Icons.Default.PostAdd, null); Spacer(Modifier.width(8.dp)); Text(s.text("新建 Markdown", "New Markdown", "Markdown を作成")) }
+        TextButton(onClick = onNew) { Text(s.newNote) }
     }
 }
 
 @Composable private fun Editor(s: Strings, draft: Draft, original: Note?, prefs: Preferences, platform: PlatformServices,
-    busy: Boolean, dirty: Boolean, retained: Boolean, compact: Boolean, autoSave: Boolean, onChange: (Draft) -> Unit, onSave: () -> Unit,
+    busy: Boolean, dirty: Boolean, retained: Boolean, compact: Boolean, autoSave: Boolean,
+    notes: List<Note>, jump: MarkdownJump?, hasHistory: Boolean, onLink: (String) -> Unit, onPosition: (MarkdownPosition) -> Unit,
+    onChange: (Draft) -> Unit, onSave: () -> Unit,
     onBack: () -> Unit, onDelete: () -> Unit, onPin: () -> Unit, onCopy: () -> Unit, onPaste: () -> Unit,
     onAttach: () -> Unit, onExport: () -> Unit, onShare: () -> Unit) {
     var menuOpen by remember { mutableStateOf(false) }
     val background = remember(prefs.background) { prefs.background?.let { runCatching { decodeImage(Base64.decode(it.base64)) }.getOrNull() } }
     Box(Modifier.fillMaxSize()) {
         if (background != null) Image(background, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alpha = .08f)
-        Column(Modifier.fillMaxSize().padding(if (compact) 16.dp else 28.dp)) {
+        Column(Modifier.fillMaxSize().padding(if (compact) 16.dp else 14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (compact) IconButton(onClick = onBack, enabled = !busy) { Icon(Icons.AutoMirrored.Filled.ArrowBack, s.text("返回", "Back", "戻る")) }
-                Text(if (original == null) s.newNote else s.text("编辑笔记", "Edit note", "ノート編集"), fontSize = 11.sp, letterSpacing = 1.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                if (compact || hasHistory) IconButton(onClick = onBack, enabled = !busy) { Icon(Icons.AutoMirrored.Filled.ArrowBack, s.text("返回", "Back", "戻る")) }
+                Text(if (original == null) s.newNote else if (draft.isMarkdown) s.text("知识档案  /  MARKDOWN", "ARCHIVE  /  MARKDOWN", "アーカイブ  /  MARKDOWN") else s.text("笔记  /  TXT", "ARCHIVE  /  TXT", "アーカイブ  /  TXT"), fontSize = 11.sp, letterSpacing = 1.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
                 Box {
                     IconButton(enabled = !busy, onClick = { menuOpen = true }) { Icon(Icons.Default.MoreHoriz, s.text("更多操作", "More actions", "その他")) }
                     DropdownMenu(menuOpen, { menuOpen = false }) {
                         fun item(label: String, icon: ImageVector, action: () -> Unit): @Composable () -> Unit = {
                             DropdownMenuItem(text = { Text(label) }, leadingIcon = { Icon(icon, null) }, onClick = { menuOpen = false; action() })
                         }
-                        item(s.export, Icons.Default.FileDownload, onExport)()
+                        item(if (draft.isMarkdown) s.text("导出 Markdown", "Export Markdown", "Markdown を書き出し") else s.export, Icons.Default.FileDownload, onExport)()
                         item(s.share, Icons.Default.Share, onShare)()
                         item(s.attach, Icons.Default.Image, onAttach)()
                         if (original != null) {
@@ -435,16 +541,26 @@ fun TxtNoteApp(repository: NoteRepository, platform: PlatformServices,
                 if (autoSave) Text(s.text("自动保存", "Auto-save", "自動保存"), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 else Button(onClick = onSave, enabled = !busy && (dirty || original == null), shape = RoundedCornerShape(10.dp)) { Icon(Icons.Default.Check, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(s.save) }
             }
-            Spacer(Modifier.height(18.dp))
-            OutlinedTextField(draft.name, { onChange(draft.copy(name = it)) }, modifier = Modifier.fillMaxWidth().testTag("note-name"), label = { Text(s.text("文件名（可选）", "File name (optional)", "ファイル名（任意）")) }, placeholder = { Text(s.text("留空时使用正文第一句", "First sentence when blank", "空欄の場合は本文の最初の文"), fontSize = 12.sp) }, suffix = { if (!draft.name.endsWith(".txt")) Text(".txt", color = MaterialTheme.colorScheme.onSurfaceVariant) },
-                enabled = !busy, singleLine = true, textStyle = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold), shape = RoundedCornerShape(12.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Category.entries.forEach { category ->
-                FilterChip(draft.category == category, { onChange(draft.copy(category = category)) }, enabled = !busy, label = { Text(s.category(category)) })
-            } }
+            Spacer(Modifier.height(if (compact) 12.dp else 3.dp))
+            OutlinedTextField(draft.name, { onChange(draft.copy(name = it, markdown = if (it.endsWith(".txt", true)) false else it.isMarkdownName() || draft.isMarkdown)) }, modifier = Modifier.fillMaxWidth().testTag("note-name"), label = { Text(s.text("文件名（可选）", "File name (optional)", "ファイル名（任意）")) }, placeholder = { Text(s.text("留空时使用正文第一句", "First sentence when blank", "空欄の場合は本文の最初の文"), fontSize = 12.sp) }, suffix = { if (!draft.name.endsWith(".txt", true) && !draft.name.isMarkdownName()) Text(if (draft.isMarkdown) ".md" else ".txt", color = MaterialTheme.colorScheme.onSurfaceVariant) },
+                enabled = !busy, singleLine = true, textStyle = MaterialTheme.typography.titleLarge.copy(fontSize = if (compact) 22.sp else 19.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.SansSerif), shape = RoundedCornerShape(10.dp),
+                colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = MaterialTheme.colorScheme.primary, unfocusedBorderColor = Color.Transparent))
+            Row(horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 5.dp), verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.horizontalScroll(rememberScrollState())) { Category.entries.forEach { category ->
+                FilterChip(draft.category == category, { onChange(draft.copy(category = category)) }, enabled = !busy, modifier = if (compact) Modifier else Modifier.height(32.dp), label = { Text(s.category(category), fontSize = 12.sp) })
+            }
+                FilterChip(draft.isMarkdown, { onChange(draft.withMarkdown(!draft.isMarkdown)) }, enabled = !busy,
+                    modifier = if (compact) Modifier else Modifier.height(32.dp), label = { Text(if (draft.isMarkdown) "MD" else "TXT", fontFamily = FontFamily.Monospace, fontSize = 12.sp) })
+            }
             if (original != null && !compact) Text(s.text("创建", "Created", "作成") + " ${platform.formatTime(original.createdAt)}  ·  " + s.text("修改", "Edited", "更新") + " ${platform.formatTime(original.updatedAt)}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.height(12.dp)); HorizontalDivider(); Spacer(Modifier.height(8.dp))
-            OutlinedTextField(draft.content, { onChange(draft.copy(content = it)) }, enabled = !busy, modifier = Modifier.weight(1f).fillMaxWidth().testTag("note-content"), placeholder = { Text(s.text("从这里，开始写下你的想法…", "Start with a thought…", "思いつきを書いてみましょう…")) },
-                textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = prefs.fontSize.sp, lineHeight = (prefs.fontSize * 1.65f).sp),
+            Spacer(Modifier.height(if (compact) 12.dp else 6.dp)); HorizontalDivider(); Spacer(Modifier.height(if (compact) 8.dp else 2.dp))
+            if (draft.isMarkdown) {
+                key(draft.noteId) {
+                    MarkdownWorkspace(s, draft, notes, prefs, busy, Modifier.weight(1f).fillMaxWidth(),
+                        jump, { onChange(draft.copy(content = it)) }, onLink, onPosition)
+                }
+            } else OutlinedTextField(draft.content, { onChange(draft.copy(content = it)) }, enabled = !busy, modifier = Modifier.weight(1f).fillMaxWidth().testTag("note-content"), placeholder = { Text(s.text("从这里，开始写下你的想法…", "Start with a thought…", "思いつきを書いてみましょう…")) },
+                textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = prefs.fontSize.sp, lineHeight = (prefs.fontSize * 1.5f).sp),
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                 colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Color.Transparent, unfocusedBorderColor = Color.Transparent, disabledBorderColor = Color.Transparent))
             draft.attachment?.let { attachment ->

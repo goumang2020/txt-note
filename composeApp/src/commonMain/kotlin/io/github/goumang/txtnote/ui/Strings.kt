@@ -25,7 +25,7 @@ class Strings(val language: Language) {
     val settings get() = text("设置", "Settings", "設定")
     val cancel get() = text("取消", "Cancel", "キャンセル")
     val delete get() = text("删除", "Delete", "削除")
-    val import get() = text("导入 TXT", "Import TXT", "TXT 読み込み")
+    val import get() = text("导入", "Import", "読み込み")
     val backup get() = text("备份", "Backup", "バックアップ")
     val restore get() = text("恢复备份", "Restore backup", "バックアップ復元")
     val export get() = text("导出 TXT", "Export TXT", "TXT 書き出し")

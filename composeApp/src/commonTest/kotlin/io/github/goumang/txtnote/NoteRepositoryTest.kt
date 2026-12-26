@@ -81,6 +81,33 @@ class NoteRepositoryTest {
         repository.importNotes(listOf(ImportedNote("hello.txt", "a"), ImportedNote("hello.txt", "b")))
         assertEquals(listOf("HELLO.txt", "hello_2.txt", "hello_3.txt"), repository.state.value.notes.map { it.name })
     }
+    @Test fun markdownRestoreRebindsIdLinksToImportedCopyAndRetainsExistingNote() = runTest {
+        val platform = TestPlatform()
+        val source = NoteRepository(MemoryStore(), platform); source.load()
+        val guide = source.save(Draft(name = "guide.md", content = "# Start"))
+        source.save(Draft(name = "ref.md", content = "[Guide](txtnote:$guide#start)"))
+        val target = NoteRepository(MemoryStore(), platform); target.load()
+        val original = target.save(Draft(name = "guide.md", content = "local original"))
+        assertEquals(2, target.restore(source.backup()))
+        val notes = target.state.value.notes
+        assertEquals("local original", notes.single { it.id == original }.content)
+        val restored = notes.single { it.name == "guide_2.md" }
+        val ref = notes.single { it.name == "ref.md" }
+        assertEquals("[Guide](txtnote:${restored.id}#start)", ref.content)
+        assertEquals(NoteTarget(restored, "start"), resolveNoteTarget(MarkdownDocument.parse(ref.content).links.single().target, notes, ref.id))
+    }
+
+    @Test fun importMarkdownBatchRenamesAndRepairsRelativeReferences() = runTest {
+        val repository = NoteRepository(MemoryStore(), TestPlatform()); repository.load()
+        repository.save(Draft(name = "Guide.md", content = "existing"))
+        repository.importNotes(listOf(ImportedNote("Guide.md", "# Imported"), ImportedNote("Ref.md", "[go](Guide.md)")))
+        val notes = repository.state.value.notes
+        val copy = notes.single { it.name == "Guide_2.md" }
+        val reference = notes.single { it.name == "Ref.md" }
+        assertEquals("[go](txtnote:${copy.id})", reference.content)
+        assertEquals("existing", notes.first().content)
+    }
+
     @Test fun rejectedImportIsAtomic() = runTest {
         val repository = NoteRepository(MemoryStore(), TestPlatform()); repository.load()
         assertFailsWith<IllegalArgumentException> { repository.importNotes(listOf(ImportedNote("good", "a"), ImportedNote("../bad", "b"))) }

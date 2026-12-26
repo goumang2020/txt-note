@@ -17,7 +17,7 @@ fun main() = application {
     val platform = remember { DesktopServices() }
     val repository = remember { NoteRepository(FileNotebookStore(platform.dataDirectory), platform) }
     var closeRequested by remember { mutableStateOf(false) }
-    Window(onCloseRequest = { closeRequested = true }, title = "txtNote", state = rememberWindowState(width = 1200.dp, height = 820.dp)) {
+    Window(onCloseRequest = { closeRequested = true }, title = "txtNote", state = rememberWindowState(width = 1440.dp, height = 900.dp)) {
         TxtNoteApp(repository, platform, closeRequested, ::exitApplication, { closeRequested = false })
     }
 }

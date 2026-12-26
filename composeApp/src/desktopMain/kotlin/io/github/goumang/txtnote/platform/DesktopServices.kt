@@ -40,7 +40,7 @@ class DesktopServices : PlatformServices {
             val chooser = JFileChooser().apply {
                 isMultiSelectionEnabled = kind != FileKind.IMAGE
                 fileFilter = when (kind) {
-                    FileKind.TEXT -> FileNameExtensionFilter("Text / 文本 (*.txt, *.tsv)", "txt", "tsv")
+                    FileKind.TEXT -> FileNameExtensionFilter("Text & Markdown (*.txt, *.tsv, *.md)", "txt", "tsv", "md", "markdown")
                     FileKind.BACKUP -> FileNameExtensionFilter("txtNote backup (*.json)", "json")
                     FileKind.IMAGE -> FileNameExtensionFilter("Image / 图片", "png", "jpg", "jpeg", "webp")
                 }
@@ -81,6 +81,7 @@ class DesktopServices : PlatformServices {
         if (clipboard.isDataFlavorAvailable(DataFlavor.stringFlavor)) clipboard.getData(DataFlavor.stringFlavor) as String else ""
     }
     override suspend fun shareText(title: String, text: String) {
-        exportFile(if (title.endsWith(".txt")) title else "$title.txt", text.encodeToByteArray(), "text/plain")
+        val markdown = title.endsWith(".md", true) || title.endsWith(".markdown", true)
+        exportFile(if (markdown || title.endsWith(".txt", true)) title else "$title.txt", text.encodeToByteArray(), if (markdown) "text/markdown" else "text/plain")
     }
 }
