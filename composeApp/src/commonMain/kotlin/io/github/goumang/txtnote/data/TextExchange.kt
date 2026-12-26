@@ -30,6 +30,8 @@ object TextExchange {
             bytes.size >= 2 && bytes[0] == 0xfe.toByte() && bytes[1] == 0xff.toByte() -> decodeUtf16(bytes, false)
             else -> bytes.decodeToString(throwOnInvalidSequence = true).removePrefix("\uFEFF")
         }
+        // Markdown is a single document, even if its first line resembles a merge header.
+        if (file.name.endsWith(".md", true) || file.name.endsWith(".markdown", true)) return listOf(ImportedNote(file.name, text))
         val lines = text.replace("\r\n", "\n").split('\n')
         if (lines.firstOrNull() == HEADER) {
             return lines.drop(1).filter { it.isNotBlank() }.map { line ->

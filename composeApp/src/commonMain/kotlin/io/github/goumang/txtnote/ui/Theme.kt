@@ -13,7 +13,7 @@ import io.github.goumang.txtnote.model.isValidThemeHex
 data class ThemePalette(val ink: Color, val accent: Color)
 
 fun ThemeColor.palette(): ThemePalette = when (this) {
-    ThemeColor.GREEN -> ThemePalette(Color(0xFF183E36), Color(0xFFB5EBD0))
+    ThemeColor.GREEN -> ThemePalette(Color(0xFF293D34), Color(0xFFD0E6B2))
     ThemeColor.BLUE -> ThemePalette(Color(0xFF173D70), Color(0xFFB8D4FF))
     ThemeColor.PURPLE -> ThemePalette(Color(0xFF4A2C70), Color(0xFFD8C3FF))
     ThemeColor.ORANGE -> ThemePalette(Color(0xFF6B3B1F), Color(0xFFFAD2B3))
@@ -34,10 +34,12 @@ fun ThemePalette.colorScheme(dark: Boolean): ColorScheme = if (dark) {
     val container = lerp(ink, Color.White, .10f)
     darkColorScheme(primary = accent, onPrimary = ink, primaryContainer = container, onPrimaryContainer = accent,
         secondary = accent, onSecondary = ink, secondaryContainer = container, onSecondaryContainer = accent,
-        surface = lerp(ink, Color.Black, .5f), background = lerp(ink, Color.Black, .7f))
+        surface = Color(0xFF242724), background = Color(0xFF1C201D), surfaceVariant = Color(0xFF343A34),
+        onSurface = Color(0xFFEDEDE5), onSurfaceVariant = Color(0xFFC4C9BE), outlineVariant = Color(0xFF414841))
 } else {
     val container = lerp(Color.White, accent, .32f)
     lightColorScheme(primary = ink, onPrimary = Color.White, primaryContainer = container, onPrimaryContainer = ink,
         secondary = ink, onSecondary = Color.White, secondaryContainer = container, onSecondaryContainer = ink,
-        surface = Color.White, background = lerp(Color.White, ink, .025f), surfaceVariant = lerp(Color.White, accent, .26f))
+        surface = Color(0xFFFFFDF7), background = Color(0xFFF3F0E8), surfaceVariant = Color(0xFFEAE7DE),
+        onSurface = Color(0xFF252E28), onSurfaceVariant = Color(0xFF59645B), outlineVariant = Color(0xFFDCDDD2))
 }

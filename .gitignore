@@ -21,3 +21,5 @@ release-notes.md
 *.pfx
 keystore.properties
 release-signing.env
+
+android-evidence/

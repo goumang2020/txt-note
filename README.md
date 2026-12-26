@@ -151,3 +151,8 @@ iOS 17.2+，iPhone / iPad；支持真机 ARM64 和 Apple Silicon 模拟器。需
 主数据为 `notebook.json`，恢复副本为 `notebook.previous.json`。草稿在输入停止 250ms 后写入；界面显示“草稿已保留”表示本次写入完成。单份文本最多 20MB、图片最多 10MB、备份最多 100MB。
 
 依赖版本固定为 Kotlin 2.2.20、Compose Multiplatform 1.9.3、Gradle 8.14.3、AGP 8.11.1，按 [Kotlin 兼容说明](https://kotlinlang.org/docs/multiplatform/multiplatform-compatibility-guide.html) 与 [Compose 兼容说明](https://kotlinlang.org/docs/multiplatform/compose-compatibility-and-versioning.html) 选择。Wrapper 校验 Gradle 下载文件的 SHA-256。
+
+## Markdown 工作台（开发中）
+
+- [Markdown 互链、自动目录编号与新界面说明](docs/markdown-workspace.md)
+- [本地网页剪藏扩展：安装、实现与开源选型](docs/web-clipper.md)

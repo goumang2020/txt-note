@@ -26,7 +26,7 @@ import kotlinx.serialization.Serializable
     val customThemeColor: String? = null,
     val sort: SortOrder = SortOrder.UPDATED,
     val searchContent: Boolean = true,
-    val fontSize: Int = 17,
+    val fontSize: Int = 14,
     val background: Attachment? = null,
 )
 
@@ -37,6 +37,7 @@ fun isValidThemeHex(value: String): Boolean = Regex("^#[0-9a-fA-F]{6}$").matches
     val content: String = "",
     val category: Category = Category.DAILY,
     val attachment: Attachment? = null,
+    val markdown: Boolean = false, // preserves the format of an unnamed draft
 )
 @Serializable data class Notebook(
     val schemaVersion: Int = 2,
@@ -58,24 +59,35 @@ fun List<Note>.query(text: String, category: Category?, fullText: Boolean, sort:
     return matching.sortedWith(compareByDescending<Note> { it.pinned }.then(comparator))
 }
 
-fun normalizeName(input: String): String {
+fun String.isMarkdownName(): Boolean = endsWith(".md", true) || endsWith(".markdown", true)
+fun String.noteStem(): String = when {
+    endsWith(".markdown", true) -> dropLast(9)
+    endsWith(".md", true) -> dropLast(3)
+    endsWith(".txt", true) -> dropLast(4)
+    else -> this
+}
+val Draft.isMarkdown: Boolean get() = !name.endsWith(".txt", true) && (markdown || name.isMarkdownName())
+
+fun normalizeName(input: String, markdown: Boolean = false): String {
     val trimmed = input.trim()
-    val name = (if (trimmed.endsWith(".txt", true)) trimmed.dropLast(4) else trimmed).trim()
+    val suffix = if (trimmed.isMarkdownName() || (markdown && !trimmed.endsWith(".txt", true))) ".md" else ".txt"
+    val name = trimmed.noteStem().trim()
     require(name.isNotEmpty()) { "Please enter a file name / 请输入文件名" }
     require(name.length <= 160 && name.none { it in "/\\:*?\"<>|" || it.code < 32 }) {
         "Invalid file name / 文件名含有无效字符或过长"
     }
-    return "$name.txt"
+    return name + suffix
 }
 
 fun uniqueName(requested: String, existing: Set<String>): String {
     val name = normalizeName(requested)
     val occupied = existing.map { it.lowercase() }.toSet()
     if (name.lowercase() !in occupied) return name
-    val stem = name.dropLast(4).take(150)
+    val extension = if (name.isMarkdownName()) ".md" else ".txt"
+    val stem = name.noteStem().take(150)
     var suffix = 2
-    while ("${stem}_$suffix.txt".lowercase() in occupied) suffix++
-    return "${stem}_$suffix.txt"
+    while ("${stem}_$suffix$extension".lowercase() in occupied) suffix++
+    return "${stem}_$suffix$extension"
 }
 
 /** Local title strategy; replace this implementation when a summarization service is available. */
@@ -88,4 +100,12 @@ fun suggestedNoteName(content: String): String {
     return normalizeName(stem.ifBlank { "未命名笔记" })
 }
 
-fun Draft.fileName(): String = if (name.isBlank()) suggestedNoteName(content) else normalizeName(name)
+fun Draft.fileName(): String = if (name.isBlank()) {
+    val suggested = suggestedNoteName(if (isMarkdown) content.trimStart().replaceFirst(Regex("^#{1,6} +"), "") else content)
+    if (isMarkdown) suggested.noteStem() + ".md" else suggested
+} else normalizeName(name, isMarkdown)
+
+fun Draft.withMarkdown(enabled: Boolean): Draft = copy(
+    markdown = enabled,
+    name = if (name.isBlank()) "" else name.noteStem() + if (enabled) ".md" else ".txt",
+)

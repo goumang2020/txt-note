@@ -38,8 +38,8 @@ class NoteRepository(private val store: NotebookStore, private val platform: Pla
         commit { book ->
             val old = draft.noteId?.let { id -> book.notes.find { it.id == id } }
             val name = if (draft.name.isBlank()) {
-                uniqueName(suggestedNoteName(draft.content), book.notes.filter { it.id != draft.noteId }.map { it.name }.toSet())
-            } else normalizeName(draft.name)
+                uniqueName(draft.fileName(), book.notes.filter { it.id != draft.noteId }.map { it.name }.toSet())
+            } else draft.fileName()
             require(book.notes.none { it.id != old?.id && it.name.equals(name, true) }) {
                 "A note with this name already exists / 同名笔记已存在"
             }
@@ -65,7 +65,11 @@ class NoteRepository(private val store: NotebookStore, private val platform: Pla
                 val now = platform.now()
                 Note(platform.newId(), name, it.content, createdAt = now, updatedAt = now)
             }
-            book.copy(notes = book.notes + notes)
+            val originalNames = notes.mapIndexed { index, note -> note.copy(name = normalizeName(imported[index].name)) }
+            val rebound = notes.map { note ->
+                if (note.name.isMarkdownName()) note.copy(content = rebindMarkdownLinks(note.content, originalNames, notes)) else note
+            }
+            book.copy(notes = book.notes + rebound)
         }
         return imported.size
     }
@@ -83,14 +87,18 @@ class NoteRepository(private val store: NotebookStore, private val platform: Pla
                 names += name
                 it.copy(id = platform.newId(), name = name)
             }
+            val rebound = notes.map { note ->
+                if (note.name.isMarkdownName()) note.copy(content = rebindMarkdownLinks(note.content, imported.notes, notes)) else note
+            }
             val recoveredDraft = imported.draft?.let { draft ->
                 val index = imported.notes.indexOfFirst { it.id == draft.noteId }
                 val recoveredNote = notes.getOrNull(index)
                 draft.copy(noteId = recoveredNote?.id,
-                    name = if (index >= 0 && draft.name == imported.notes[index].name) recoveredNote!!.name else draft.name)
+                    name = if (index >= 0 && draft.name == imported.notes[index].name) recoveredNote!!.name else draft.name,
+                    content = if (draft.isMarkdown) rebindMarkdownLinks(draft.content, imported.notes, notes) else draft.content)
             }
             // An empty installation can adopt settings and recover an unfinished draft.
-            book.copy(notes = book.notes + notes,
+            book.copy(notes = book.notes + rebound,
                 preferences = if (book.notes.isEmpty()) imported.preferences else book.preferences,
                 draft = book.draft ?: recoveredDraft)
         }
