@@ -516,6 +516,7 @@ fun TxtNoteApp(repository: NoteRepository, platform: PlatformServices,
     onBack: () -> Unit, onDelete: () -> Unit, onPin: () -> Unit, onCopy: () -> Unit, onPaste: () -> Unit,
     onAttach: () -> Unit, onExport: () -> Unit, onShare: () -> Unit) {
     var menuOpen by remember { mutableStateOf(false) }
+    var voiceOpen by remember(draft.noteId) { mutableStateOf(false) }
     val background = remember(prefs.background) { prefs.background?.let { runCatching { decodeImage(Base64.decode(it.base64)) }.getOrNull() } }
     Box(Modifier.fillMaxSize()) {
         if (background != null) Image(background, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alpha = .08f)
@@ -576,11 +577,18 @@ fun TxtNoteApp(repository: NoteRepository, platform: PlatformServices,
                 Text("${draft.content.length} " + s.text("字", "chars", "文字"), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.width(14.dp))
                 Text(if (!dirty) s.saved else if (autoSave) s.text("正在自动保存…", "Saving…", "保存中…") else if (retained) s.draftSaved else s.text("正在保留草稿…", "Retaining draft…", "下書きを保存中…"), fontSize = 11.sp, modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                IconButton(enabled = !busy, onClick = { voiceOpen = true }, modifier = Modifier.testTag("voice-input")) {
+                    Icon(Icons.Default.Mic, s.text("语音输入", "Voice input", "音声入力"), Modifier.size(22.dp))
+                }
                 IconButton(enabled = !busy, onClick = onCopy) { Icon(Icons.Default.ContentCopy, s.copy, Modifier.size(18.dp)) }
                 IconButton(enabled = !busy, onClick = onPaste) { Icon(Icons.Default.ContentPaste, s.paste, Modifier.size(18.dp)) }
             }
         }
     }
+    if (voiceOpen) VoiceInputDialog(s, platform, onDismiss = { voiceOpen = false }, onInsert = { transcript ->
+        onChange(draft.copy(content = appendVoiceInput(draft.content, transcript, draft.isMarkdown)))
+        voiceOpen = false
+    })
 }
 
 @Composable private fun SettingsDialog(s: Strings, prefs: Preferences, platform: PlatformServices, busy: Boolean, onDismiss: () -> Unit,
@@ -632,7 +640,7 @@ fun TxtNoteApp(repository: NoteRepository, platform: PlatformServices,
             item { OutlinedButton(enabled = !busy, onClick = onRestore) { Icon(Icons.Default.Restore, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text(s.restore) } }
             item { Text(s.text("恢复会追加笔记，同名文件会自动重命名。原有笔记会保留。", "Restored notes are added. Duplicate names are renamed automatically. Existing notes are preserved.", "復元ノートは追加されます。同名のノートは自動で名前を変更します。"), fontSize = 12.sp) }
             item { Text(s.text("存储位置", "Storage location", "保存場所"), fontWeight = FontWeight.SemiBold); Text(platform.dataDirectory, fontSize = 11.sp, fontFamily = FontFamily.Monospace) }
-            item { Text("txtNote 2.0 · Kotlin Multiplatform", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            item { Text("txtNote 2.2 · Kotlin Multiplatform", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
     }, confirmButton = { TextButton(onClick = onDismiss) { Text(s.text("完成", "Done", "完了")) } })
 }

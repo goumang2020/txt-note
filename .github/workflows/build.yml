@@ -146,18 +146,18 @@ jobs:
         run: |
           # Trigger only on the master push that first adds this exact one-time release marker.
           echo 'approved=false' >> "$GITHUB_OUTPUT"
-          marker=.github/release-intent-v2.1.0
-          [[ -f "$marker" && "$(cat "$marker")" == 'v2.1.0' ]] || exit 0
+          marker=.github/release-intent-v2.2.0
+          [[ -f "$marker" && "$(cat "$marker")" == 'v2.2.0' ]] || exit 0
           git cat-file -e "$BEFORE_SHA^{commit}"
           if git cat-file -e "$BEFORE_SHA:$marker" 2>/dev/null; then exit 0; fi
           echo 'approved=true' >> "$GITHUB_OUTPUT"
-  publish-v2-1-0:
+  publish-v2-2-0:
     needs: [desktop, android, android-device, web-clipper, ios, release-intent]
     if: github.event_name == 'push' && github.ref == 'refs/heads/master' && needs.release-intent.outputs.approved == 'true'
     permissions:
       contents: write
     uses: ./.github/workflows/release.yml
     with:
-      tag: v2.1.0
+      tag: v2.2.0
       candidate_sha: ${{ github.sha }}
     secrets: inherit

@@ -1,6 +1,7 @@
 package io.github.goumang.txtnote.platform
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -8,6 +9,7 @@ import android.content.Intent
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.speech.RecognizerIntent
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.graphics.ImageBitmap
@@ -28,6 +30,13 @@ class AndroidServices(private val activity: ComponentActivity) : PlatformService
     private val mutex = Mutex()
     private var importResult: CompletableDeferred<List<Uri>>? = null
     private var exportResult: CompletableDeferred<Uri?>? = null
+    private var speechResult: CompletableDeferred<String?>? = null
+    private val listen = activity.registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val transcript = if (result.resultCode == Activity.RESULT_OK)
+            result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull { it.isNotBlank() }
+        else null
+        speechResult?.complete(transcript)
+    }
     private val open = activity.registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val intent = result.data
         val uris = if (result.resultCode != Activity.RESULT_OK || intent == null) emptyList() else {
@@ -40,6 +49,28 @@ class AndroidServices(private val activity: ComponentActivity) : PlatformService
     }
     override val dataDirectory: String = activity.filesDir.resolve("notebook").absolutePath
     override val platformName = "Android"
+    override val hasDirectSpeechInput = true
+
+    // The system recognizer owns microphone capture and permission handling. No recording,
+    // API credentials, audio upload, or microphone permission is required by this app.
+    override suspend fun recognizeSpeech(languageTag: String): String? = mutex.withLock {
+        val result = CompletableDeferred<String?>()
+        speechResult = result
+        try {
+            withContext(Dispatchers.Main) {
+                listen.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, languageTag)
+                    putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+                })
+            }
+            result.await()
+        } catch (_: ActivityNotFoundException) {
+            error("Speech recognizer unavailable")
+        } finally {
+            speechResult = null
+        }
+    }
     override fun now(): Long = System.currentTimeMillis()
     override fun newId(): String = UUID.randomUUID().toString()
     override fun formatTime(timestamp: Long): String = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(timestamp))

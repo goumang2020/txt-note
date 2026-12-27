@@ -64,3 +64,7 @@ cd browser-extension && npm ci && npm test
 ### Android 模拟器发布门禁（开发中）
 
 GitHub Actions 使用独立 .ci applicationId、API 35 x86_64、KVM 和实际 MainActivity，执行 Markdown 阅读/互链、系统返回、自动保存与 Activity 重建、Android ContentResolver 导入（只模拟外部文件选择器返回结果）。两项测试、三张截图及 XML 报告必须具备才通过；正式发布还需所有已有桌面、Android 构建、iOS 构建和剪藏测试通过。此处不预先声称云端设备测试成功，实际结果以本次 workflow 为准。
+
+## Voice input v2.2.0 (2026-12-28)
+
+Remote Linux / verified Temurin JDK 21 / Gradle 8.14.3: `./gradlew -PdesktopOnly=true :composeApp:desktopTest` passed 47/47 tests (including three voice core and two new Compose editor tests). Android ActivityResult and isolated autosave acceptance is gated by the CI emulator job; system speech accuracy and physical-device dictation have not been tested.

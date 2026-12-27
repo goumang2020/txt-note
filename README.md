@@ -19,6 +19,18 @@
 - JSON 完整备份与追加恢复，包含分类、时间、图片、设置及草稿。同名导入自动重命名。
 - 临时文件写入后原子替换，保留上一代数据；主文件损坏时从上一代恢复，并保留损坏文件。
 
+## 语音输入 · Voice input (v2.2.0)
+
+点击笔记编辑器底部的麦克风图标即可打开语音输入。Android 使用设备自带语音识别服务，支持指定中文、English、日本語；识别文字可以修改，确认「添加到正文」后才追加到当前 TXT 或 Markdown 笔记，不会覆盖已有内容。取消或没有识别到文字时不产生改动。
+
+在 iOS 使用键盘听写；macOS 使用系统听写快捷键，Windows 使用 Win+H；Linux 依赖系统或输入法的语音输入能力。设备未配置识别服务时，可以在转写确认框中手动输入。txtNote 不录制、保存或上传音频，也不接入收费语音 API；系统语音服务可能在线处理音频。
+
+Tap the microphone in the editor to open Voice input. On Android, use your device’s speech recognizer (Chinese, English or Japanese), review or edit the transcript, then explicitly add it to your TXT or Markdown note. Existing text stays intact, and cancellation never changes the note.
+
+On iOS, use keyboard dictation; on macOS, use the system Dictation shortcut; on Windows, use Win+H. Linux depends on installed OS/keyboard dictation. The review field also accepts typed text when speech is unavailable. txtNote never records, stores or uploads audio itself and does not call a billable speech API; the system speech provider may process audio online.
+
+- [Voice input usage and verification](docs/voice-input.md)
+
 ## 运行桌面端
 
 需要 JDK 17 或更高版本（推荐 21）。Gradle Wrapper 已包含，不需要安装 Gradle。

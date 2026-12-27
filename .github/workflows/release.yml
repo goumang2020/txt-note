@@ -42,7 +42,7 @@ jobs:
           [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo 'Expected vMAJOR.MINOR.PATCH'; exit 1; }
           if [[ -n "$CANDIDATE_SHA" ]]; then
             [[ "$GITHUB_REF" == refs/heads/master && "$CANDIDATE_SHA" == "$GITHUB_SHA" ]] || exit 1
-            [[ "$RELEASE_TAG" == v2.1.0 && "$(cat .github/release-intent-v2.1.0)" == v2.1.0 ]] || exit 1
+            [[ "$RELEASE_TAG" == v2.2.0 && "$(cat .github/release-intent-v2.2.0)" == v2.2.0 ]] || exit 1
             tag_sha="$(git rev-parse HEAD)"
             [[ "$tag_sha" == "$CANDIDATE_SHA" ]] || exit 1
             # Never repoint an already published tag.
@@ -199,7 +199,10 @@ jobs:
       - name: Prepare release notes
         run: |
           cat > release-notes.md <<'NOTES'
-          txtNote 2.1.0 brings a compact Markdown knowledge workspace while retaining existing TXT notes, local storage, and backups.
+          txtNote adds reviewable voice input while retaining existing TXT/Markdown notes, local storage, and backups.
+
+          - Voice input: Android uses the installed device speech recognizer (Chinese / English / Japanese); review or edit text before appending. On iOS and desktop use system or keyboard dictation where available. No new app microphone permission, audio storage, or paid speech API.
+          - Android acceptance now checks speech-result handling, explicit review, cancellation, text preservation and autosave with a synthetic transcript. Actual speech accuracy and microphone availability depend on the device.
 
           - Native Markdown reading, writing and split view; clickable note references, navigation history, numbered heading outline, and backlinks.
           - Compact desktop layout and adjustable document text size.

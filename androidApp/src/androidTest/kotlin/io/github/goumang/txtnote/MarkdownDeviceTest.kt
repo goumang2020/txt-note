@@ -7,6 +7,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Environment
 import android.provider.MediaStore
+import android.speech.RecognizerIntent
 import android.view.KeyEvent
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -119,6 +120,36 @@ class MarkdownDeviceTest {
         assertEquals(1, saved.notes.count { it.id == "ref" })
         assertEquals("Old text", saved.notes.single { it.id == "plain" }.content)
         screenshot("android-markdown-editor")
+    }
+
+    @Test fun voiceInputReviewsBeforeAddingAndAutosavesExistingNote() {
+        rule.onNodeWithTag("note:plain").performClick()
+        awaitTag("note-content")
+        rule.onNodeWithTag("voice-input").performClick()
+        awaitTag("voice-start")
+        rule.onNodeWithTag("voice-insert").assertIsNotEnabled()
+        Intents.init()
+        try {
+            val result = Intent().putStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS, arrayListOf("An idea spoken aloud."))
+            Intents.intending(hasAction(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)).respondWith(
+                Instrumentation.ActivityResult(Activity.RESULT_OK, result))
+            rule.onNodeWithTag("voice-start").performClick()
+            rule.onNodeWithTag("voice-transcript").assertTextContains("An idea spoken aloud.")
+            // Review screen is not persisted until the user explicitly adds it.
+            assertEquals("Old text", store.load()!!.notes.single { it.id == "plain" }.content)
+            rule.onNodeWithTag("voice-transcript").performTextReplacement("An edited spoken idea.")
+            rule.onNodeWithTag("voice-insert").performClick()
+            Intents.intended(hasAction(RecognizerIntent.ACTION_RECOGNIZE_SPEECH))
+            rule.waitUntil(timeoutMillis = 15_000) {
+                runCatching { store.load()?.notes?.singleOrNull { it.id == "plain" }?.content == "Old text\nAn edited spoken idea." }.getOrDefault(false)
+            }
+            rule.onNodeWithTag("note-content").assertTextContains("Old text\nAn edited spoken idea.")
+        } finally { Intents.release() }
+
+        // Opening and cancelling a second session must leave the saved note intact.
+        rule.onNodeWithTag("voice-input").performClick()
+        rule.onNodeWithText("Cancel").performClick()
+        rule.onNodeWithTag("note-content").assertTextContains("Old text\nAn edited spoken idea.")
     }
 
     @Test fun importMarkdownThroughAndroidDocumentResult() {

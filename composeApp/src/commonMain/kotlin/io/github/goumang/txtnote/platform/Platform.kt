@@ -15,6 +15,10 @@ interface PlatformServices {
     suspend fun exportFile(name: String, bytes: ByteArray, mimeType: String): Boolean
     fun copyText(text: String)
     fun readClipboard(): String
+    /** Direct system recognizer is optional; other platforms use their keyboard/OS dictation. */
+    val hasDirectSpeechInput: Boolean get() = false
+    /** Returns a completed transcript, or null if the person cancels. Audio never enters txtNote. */
+    suspend fun recognizeSpeech(languageTag: String): String? = null
     suspend fun shareText(title: String, text: String)
 }
 

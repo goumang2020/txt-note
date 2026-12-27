@@ -46,6 +46,55 @@ class EditorUiTest {
         rule.onNodeWithText("我的跨平台笔记").assertExists()
     }
 
+    @Test fun voiceInputReviewAppendsEditedTranscriptWithoutReplacingExistingText() {
+        val platform = object : PlatformServices by DesktopServices() {
+            override val hasDirectSpeechInput = true
+            override suspend fun recognizeSpeech(languageTag: String): String {
+                assertEquals("zh-CN", languageTag)
+                return "识别的语音"
+            }
+        }
+        val repository = NoteRepository(object : NotebookStore {
+            override fun load(): Notebook? = null
+            override fun save(notebook: Notebook) {}
+        }, platform)
+        rule.setContent { Box(Modifier.requiredSize(390.dp, 740.dp)) { TxtNoteApp(repository, platform) } }
+        rule.waitUntil(10_000) { rule.onAllNodesWithText("新建笔记").fetchSemanticsNodes().isNotEmpty() }
+        rule.onAllNodesWithText("新建笔记")[0].performClick()
+        rule.onNodeWithTag("note-content").performTextInput("旧正文")
+        rule.onNodeWithTag("voice-input").performClick()
+        rule.onNodeWithTag("voice-insert").assertIsNotEnabled()
+        rule.onNodeWithTag("voice-start").performClick()
+        rule.onNodeWithTag("voice-transcript").assertTextContains("识别的语音")
+        assertEquals(0, repository.state.value.notes.size)
+        rule.onNodeWithTag("voice-transcript").performTextReplacement("已修正的语音")
+        rule.onNodeWithTag("voice-insert").performClick()
+        rule.onNodeWithTag("note-content").assertTextContains("旧正文\n已修正的语音")
+        rule.onNodeWithText("保存").performClick()
+        rule.waitUntil(10_000) { repository.state.value.notes.size == 1 }
+        assertEquals("旧正文\n已修正的语音", repository.state.value.notes.single().content)
+    }
+
+    @Test fun voiceDialogCanBeCancelledWithoutChangingTheNote() {
+        val platform = object : PlatformServices by DesktopServices() {
+            override val hasDirectSpeechInput = true
+            override suspend fun recognizeSpeech(languageTag: String): String? = null
+        }
+        val repository = NoteRepository(object : NotebookStore {
+            override fun load(): Notebook? = null
+            override fun save(notebook: Notebook) {}
+        }, platform)
+        rule.setContent { Box(Modifier.requiredSize(390.dp, 740.dp)) { TxtNoteApp(repository, platform) } }
+        rule.waitUntil(10_000) { rule.onAllNodesWithText("新建笔记").fetchSemanticsNodes().isNotEmpty() }
+        rule.onAllNodesWithText("新建笔记")[0].performClick()
+        rule.onNodeWithTag("note-content").performTextInput("保留正文")
+        rule.onNodeWithTag("voice-input").performClick()
+        rule.onNodeWithTag("voice-start").performClick()
+        rule.onNodeWithTag("voice-insert").assertIsNotEnabled()
+        rule.onNodeWithText("取消").performClick()
+        rule.onNodeWithTag("note-content").assertTextContains("保留正文")
+    }
+
     @Test fun navigatingAwayFromChangedNoteRequiresSaveOrDiscard() {
         val repository = NoteRepository(object : NotebookStore {
             override fun load(): Notebook? = null

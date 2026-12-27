@@ -18,7 +18,8 @@ files = glob.glob("androidApp/build/outputs/androidTest-results/connected/**/*.x
 assert files, "No instrumentation report"
 cases = [case for f in files for case in ET.parse(f).getroot().iter("testcase")]
 executed = [case for case in cases if case.find("skipped") is None and case.find("failure") is None and case.find("error") is None]
-assert len({c.attrib.get("name", "") for c in executed}) >= 2, "Expected both real-device smoke tests"
+assert len({c.attrib.get("name", "") for c in executed}) >= 3, "Expected Markdown and voice smoke tests"
+assert any("voiceInputReviewsBeforeAddingAndAutosavesExistingNote" in c.attrib.get("name", "") for c in executed), "Voice acceptance test missing"
 assert all(c.find("failure") is None and c.find("error") is None and c.find("skipped") is None for c in cases)
 print("Verified instrumented test report:", len(executed), "executed")
 PY
